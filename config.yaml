@@ -24,7 +24,7 @@ llm:
   # base_url: http://localhost:11434/v1  # Example for OpenAI-compatible local models (Ollama / Qwen)
 
 notifier:
-  provider: callmebot
+  provider: telegram
   mode: digest
 
 storage:

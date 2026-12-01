@@ -104,7 +104,7 @@ llm:
   # base_url: http://localhost:11434/v1
 
 notifier:
-  provider: callmebot   # callmebot | evolution_api | whatsapp_cloud_api | telegram
+  provider: telegram    # telegram | callmebot | evolution_api | whatsapp_cloud_api
   mode: digest          # digest | per_paper
 
 storage:
@@ -217,16 +217,16 @@ Defina o provedor desejado em `notifier.provider` no `config.yaml` e preencha as
 
 | Provedor (`notifier.provider`) | Limite por mensagem (`max_chars`) | Uso principal |
 |---|---|---|
-| `callmebot` | `1500` | WhatsApp pessoal rápido e gratuito (padrão) |
+| `telegram` | `4096` | Alternativa gratuita, oficial e sem restrições de template (padrão recomendado) |
+| `callmebot` | `1500` | WhatsApp pessoal rápido e gratuito (sujeito a lotação do bot) |
 | `evolution_api` | `4096` | WhatsApp próprio auto-hospedado via Docker |
 | `whatsapp_cloud_api` | `4096` | API oficial da Meta (WhatsApp Business) |
-| `telegram` | `4096` | Alternativa gratuita e sem restrições de template |
 
 ---
 
-### 1. CallMeBot (padrão)
+### 1. CallMeBot
 
-Ideal para uso pessoal imediato sem precisar subir servidor.
+Ideal para uso pessoal sem precisar subir servidor próprio, **quando houver vagas disponíveis** (o bot público do CallMeBot costuma atingir o limite de usuários e pausar novos cadastros temporariamente).
 
 1. Adicione o número oficial do bot do CallMeBot para WhatsApp aos contatos do seu celular: **`+34 644 71 98 38`** (confirme em [callmebot.com](https://www.callmebot.com/blog/free-api-whatsapp-messages/) caso o número seja atualizado).
 2. Pelo WhatsApp, envie a mensagem exata para esse contato:
@@ -319,9 +319,9 @@ Indicada para integração oficial via Meta Business Platform.
 
 ---
 
-### 4. Telegram (alternativa)
+### 4. Telegram (padrão recomendado)
 
-Alternativa gratuita, estável e sem necessidade de QR Code ou aprovação de templates.
+Alternativa gratuita, oficial, estável e sem necessidade de QR Code, vagas ou aprovação de templates.
 
 1. No Telegram, abra uma conversa com [`@BotFather`](https://t.me/BotFather) e envie `/newbot`.
 2. Escolha um nome e um username terminado em `bot` para receber o **`TELEGRAM_BOT_TOKEN`**.
@@ -353,7 +353,7 @@ O workflow [`.github/workflows/daily.yml`](.github/workflows/daily.yml) já est�
 
 Passo a passo para ativar no seu repositório GitHub:
 
-1. **Adicione os Secrets**: vá em **Settings -> Secrets and variables -> Actions -> New repository secret** e cadastre as variáveis necessárias para o LLM e notificador que você escolheu (mesmos nomes do `.env.example`, por exemplo `GEMINI_API_KEY`, `CALLMEBOT_PHONE`, `CALLMEBOT_APIKEY`, etc.).
+1. **Adicione os Secrets**: vá em **Settings -> Secrets and variables -> Actions -> New repository secret** e cadastre as variáveis necessárias para o LLM e notificador que você escolheu (mesmos nomes do `.env.example`, por exemplo `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
 2. **Habilite permissão de escrita**: vá em **Settings -> Actions -> General**, role até **Workflow permissions** e selecione **Read and write permissions** (o workflow também declara `permissions: contents: write`).
 3. **Persistência automática do banco SQLite**: ao final de cada execução, se houver novos artigos processados, o workflow faz `git add data/paperbot.db`, cria um commit automático como `github-actions[bot]` e envia o `push` para o repositório, preservando o histórico de deduplicação entre execuções.
 
