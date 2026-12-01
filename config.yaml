@@ -1,0 +1,31 @@
+sources:
+  arxiv:
+    enabled: true
+    categories:
+      - cs.LG
+      - cs.AI
+      - cs.CL
+      - stat.ML
+    max_results_per_category: 25
+    request_interval_seconds: 3.0
+
+interests_file: interests.md
+
+filter:
+  include_keywords: []
+  exclude_keywords: []
+  min_score: 7
+  max_per_day: 5
+
+llm:
+  provider: gemini
+  model: gemini-2.5-flash
+  temperature: 0.2
+  # base_url: http://localhost:11434/v1  # Example for OpenAI-compatible local models (Ollama / Qwen)
+
+notifier:
+  provider: callmebot
+  mode: digest
+
+storage:
+  db_path: data/paperbot.db

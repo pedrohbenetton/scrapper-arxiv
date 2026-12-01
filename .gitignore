@@ -1,0 +1,19 @@
+# Secrets & local environments
+.env
+.venv/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Caches
+.pytest_cache/
+.ruff_cache/
+
+# SQLite transient files (keep data/paperbot.db tracked for GitHub Actions state)
+*.db-wal
+*.db-shm
