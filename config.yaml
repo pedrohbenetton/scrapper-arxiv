@@ -20,7 +20,7 @@ filter:
 
 llm:
   provider: gemini
-  model: gemini-2.5-flash
+  model: gemini-flash-latest
   temperature: 0.2
   # base_url: http://localhost:11434/v1  # Example for OpenAI-compatible local models (Ollama / Qwen)
 

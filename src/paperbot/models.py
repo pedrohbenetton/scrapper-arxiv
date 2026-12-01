@@ -99,7 +99,7 @@ class LLMConfig:
     """LLM provider configuration."""
 
     provider: str = "gemini"
-    model: str = "gemini-2.5-flash"
+    model: str = "gemini-flash-latest"
     temperature: float = 0.2
     base_url: str | None = None
 

@@ -99,7 +99,7 @@ filter:
 
 llm:
   provider: gemini
-  model: gemini-2.5-flash
+  model: gemini-flash-latest
   temperature: 0.2
   # base_url: http://localhost:11434/v1
 
@@ -142,7 +142,7 @@ Configuração padrão no `config.yaml`:
 ```yaml
 llm:
   provider: gemini
-  model: gemini-2.5-flash
+  model: gemini-flash-latest
   temperature: 0.2
 ```
 
