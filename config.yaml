@@ -6,6 +6,7 @@ sources:
       - cs.AI
       - cs.CL
       - stat.ML
+      - cs.IR
     max_results_per_category: 25
     request_interval_seconds: 3.0
 

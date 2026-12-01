@@ -8,6 +8,7 @@ Edite este arquivo em linguagem natural para ajustar quais papers devem receber 
 - Retrieval-Augmented Generation (RAG), memória de longo prazo para agentes e busca semântica híbrida.
 - Eficiência em inferência, quantização, destilação de modelos e modelos pequenos de alta capacidade.
 - Avaliação rigorosa de modelos (benchmarks confiáveis, detecção de alucinações, robustez).
+- Sistemas de Recomendação (RecSys): filtragem colaborativa, recomendação sequencial e baseada em sessão, recomendação com LLMs/embeddings, ranking multi-estágio (retrieval e reranking), cold-start e avaliação offline/online.
 
 ## Tópicos de Interesse Moderado (nota 5–7)
 - Avanços gerais em aprendizado de máquina estatístico, otimização e aprendizado por reforço.
