@@ -154,3 +154,59 @@ def test_summarize_papers_produces_pt_br_summary_and_isolates_failures() -> None
     assert item.reason == "Forte relevancia para memoria de agentes."
     assert len(item.summary_pt.splitlines()) == 3
     assert "Agent Memory" in llm.calls[0]["prompt"]
+
+
+def test_batch_scoring_and_batch_summarization() -> None:
+    papers = [
+        _make_paper("2501.00001", "Paper 1", "Abstract 1", published_day=10),
+        _make_paper("2501.00002", "Paper 2", "Abstract 2", published_day=11),
+        _make_paper("2501.00003", "Paper 3", "Abstract 3", published_day=12),
+        _make_paper("2501.00004", "Paper 4", "Abstract 4", published_day=13),
+    ]
+
+    def score_responder(prompt: str, system: str | None, temperature: float) -> str:
+        if "2501.00001" in prompt:
+            return (
+                '```json\n'
+                '['
+                '{"arxiv_id": "2501.00001", "score": 5.0, "reason": "Baixo interesse."},'
+                '{"arxiv_id": "2501.00002", "score": 8.5, "reason": "Bom foco em RecSys."}'
+                ']\n'
+                '```'
+            )
+        return (
+            '['
+            '{"arxiv_id": "2501.00003", "score": "invalid", "reason": "Ignorado."},'
+            '{"arxiv_id": "2501.00004", "score": 9.2, "reason": "Top paper em agentes."}'
+            ']'
+        )
+
+    score_llm = FakeLLMClient(score_responder)
+    cfg = FilterConfig(min_score=7.0, max_per_day=5, batch_size=2)
+    ranked = score_and_rank_papers(papers, "RecSys e agentes", score_llm, cfg)
+
+    assert len(score_llm.calls) == 2
+    assert [sp.paper.arxiv_id for sp in ranked] == ["2501.00004", "2501.00002"]
+    assert ranked[0].score == 9.2
+    assert ranked[1].reason == "Bom foco em RecSys."
+
+    def summary_responder(prompt: str, system: str | None, temperature: float) -> str:
+        return (
+            '```json\n'
+            '['
+            '{"arxiv_id": "2501.00004", "summary_pt": "Linha 1.\\nLinha 2.\\nLinha 3."},'
+            '{"arxiv_id": "2501.00002", "summary_pt": "Rec A.\\nRec B.\\nRec C."}'
+            ']\n'
+            '```'
+        )
+
+    summary_llm = FakeLLMClient(summary_responder)
+    summarized = summarize_papers(ranked, summary_llm, temperature=0.2, batch=True)
+
+    assert len(summary_llm.calls) == 1
+    assert len(summarized) == 2
+    assert summarized[0].paper.arxiv_id == "2501.00004"
+    assert summarized[0].reason == "Top paper em agentes."
+    assert summarized[0].summary_pt == "Linha 1.\nLinha 2.\nLinha 3."
+    assert summarized[1].paper.arxiv_id == "2501.00002"
+    assert summarized[1].summary_pt == "Rec A.\nRec B.\nRec C."

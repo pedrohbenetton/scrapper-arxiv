@@ -128,3 +128,79 @@ def test_gemini_client_does_not_discover_models_on_non_404() -> None:
 
     assert exc_info.value.response.status_code == 403
     assert len(calls) == 1
+
+
+def test_gemini_client_respects_request_interval_and_ignores_thought_parts() -> None:
+    now = 100.0
+    sleeps: list[float] = []
+
+    def fake_clock() -> float:
+        return now
+
+    def fake_sleep(seconds: float) -> None:
+        nonlocal now
+        sleeps.append(seconds)
+        now += seconds
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal now
+        now += 1.0
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "Raciocinio interno...", "thought": True},
+                                {"text": '{"score": 9, "reason": "Relevante"}'},
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        llm = GeminiLLMClient(
+            api_key="test-key",
+            client=http_client,
+            request_interval_seconds=13.0,
+            sleep_fn=fake_sleep,
+            clock_fn=fake_clock,
+        )
+        out1 = llm.complete("Call 1")
+        now += 1.0
+        out2 = llm.complete("Call 2")
+
+    assert out1 == '{"score": 9, "reason": "Relevante"}'
+    assert out2 == '{"score": 9, "reason": "Relevante"}'
+    assert sleeps == [12.0]
+
+
+def test_gemini_client_falls_back_to_flash_lite_on_429() -> None:
+    urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        if "models/gemini-flash-latest:generateContent" in str(request.url):
+            return httpx.Response(429, json={"error": {"message": "Quota exceeded"}})
+        if "models/gemini-flash-lite-latest:generateContent" in str(request.url):
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": "Lite OK"}]}}]},
+            )
+        raise AssertionError(f"Unexpected URL: {request.url}")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        llm = GeminiLLMClient(
+            api_key="test-key",
+            model="gemini-flash-latest",
+            client=http_client,
+            sleep_fn=lambda _s: None,
+        )
+        out = llm.complete("Avalie este lote")
+
+    assert out == "Lite OK"
+    assert urls.count("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent") == 4
+    assert urls[-1] == "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent"

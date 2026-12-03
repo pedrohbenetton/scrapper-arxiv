@@ -92,6 +92,7 @@ class FilterConfig:
     exclude_keywords: list[str] = field(default_factory=list)
     min_score: float = 7.0
     max_per_day: int = 5
+    batch_size: int = 1
 
 
 @dataclass(slots=True)
@@ -102,6 +103,7 @@ class LLMConfig:
     model: str = "gemini-flash-latest"
     temperature: float = 0.2
     base_url: str | None = None
+    request_interval_seconds: float = 0.0
 
 
 @dataclass(slots=True)

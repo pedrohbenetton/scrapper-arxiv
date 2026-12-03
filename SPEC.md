@@ -93,11 +93,13 @@ filter:
   exclude_keywords: []                    # list[str]; any match drops paper before LLM
   min_score: 7                            # float/int in [0, 10]
   max_per_day: 5                          # int > 0
+  batch_size: 20                          # int >= 1 (papers per LLM scoring batch)
 
 llm:
   provider: gemini                        # gemini | openai | anthropic | openai_compat
   model: gemini-flash-latest              # provider model name
   temperature: 0.2                        # float in [0.0, 2.0]
+  request_interval_seconds: 13.0          # float >= 0 (pacing between Gemini requests)
   # base_url: http://localhost:11434/v1   # optional, used by openai / openai_compat
 
 notifier:
@@ -158,8 +160,8 @@ All core types are standard Python `@dataclass` definitions in `src/paperbot/mod
 - Config dataclasses:
   - `ArxivSourceConfig(enabled: bool = True, categories: list[str], max_results_per_category: int = 25, request_interval_seconds: float = 3.0)`
   - `SourcesConfig(arxiv: ArxivSourceConfig)`
-  - `FilterConfig(include_keywords: list[str], exclude_keywords: list[str], min_score: float = 7.0, max_per_day: int = 5)`
-  - `LLMConfig(provider: str = "gemini", model: str = "gemini-flash-latest", temperature: float = 0.2, base_url: str | None = None)`
+  - `FilterConfig(include_keywords: list[str], exclude_keywords: list[str], min_score: float = 7.0, max_per_day: int = 5, batch_size: int = 1)`
+  - `LLMConfig(provider: str = "gemini", model: str = "gemini-flash-latest", temperature: float = 0.2, base_url: str | None = None, request_interval_seconds: float = 0.0)`
   - `NotifierConfig(provider: str = "callmebot", mode: str = "digest")`
   - `StorageConfig(db_path: str = "data/paperbot.db")`
   - `AppConfig(sources: SourcesConfig, interests_file: str, filter: FilterConfig, llm: LLMConfig, notifier: NotifierConfig, storage: StorageConfig)`

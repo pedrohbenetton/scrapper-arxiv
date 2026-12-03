@@ -133,6 +133,7 @@ def run_pipeline(
             scored,
             active_llm,
             temperature=config.llm.temperature,
+            batch=config.filter.batch_size > 1,
         )
         log_event(logger, logging.INFO, "papers_summarized", count=len(summarized))
         if not summarized:

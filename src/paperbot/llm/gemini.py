@@ -16,6 +16,7 @@ from paperbot.llm.base import LLMClient
 from paperbot.logging_utils import get_logger, log_event
 
 _DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+_LITE_FALLBACK_MODEL = "gemini-flash-lite-latest"
 _EXCLUDED_FLASH_TOKENS = (
     "tts",
     "image",
@@ -35,7 +36,7 @@ def _candidate_rank(model_id: str) -> tuple[int, tuple[int, int], int, int, str]
     lower = model_id.lower()
     if lower == "gemini-flash-latest":
         return (3, (999, 999), 1, 1, model_id)
-    if lower == "gemini-flash-lite-latest":
+    if lower == _LITE_FALLBACK_MODEL:
         return (2, (999, 999), 1, 0, model_id)
 
     match = _VERSION_PREFIX_RE.match(lower)
@@ -81,7 +82,9 @@ class GeminiLLMClient(LLMClient):
         base_url: str | None = None,
         client: httpx.Client | None = None,
         timeout: float = 60.0,
+        request_interval_seconds: float = 0.0,
         sleep_fn: Callable[[float], None] = time.sleep,
+        clock_fn: Callable[[], float] = time.monotonic,
     ) -> None:
         resolved_key = api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")
         if not resolved_key:
@@ -91,7 +94,10 @@ class GeminiLLMClient(LLMClient):
         self._base_url = (base_url or _DEFAULT_BASE_URL).rstrip("/")
         self._client = client
         self._timeout = timeout
+        self._request_interval_seconds = max(0.0, float(request_interval_seconds))
         self._sleep_fn = sleep_fn
+        self._clock_fn = clock_fn
+        self._last_request_at: float | None = None
         self._fallback_attempted = False
 
     def complete(
@@ -116,29 +122,57 @@ class GeminiLLMClient(LLMClient):
         try:
             data = self._post_json(url, headers=headers, json=payload)
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 404 or self._fallback_attempted:
+            status = exc.response.status_code
+            if status == 404 and not self._fallback_attempted:
+                self._fallback_attempted = True
+                fallback_model = self._discover_fallback_model()
+                if not fallback_model:
+                    raise
+                log_event(
+                    _logger,
+                    logging.WARNING,
+                    "gemini_model_fallback",
+                    old_model=self._model,
+                    new_model=fallback_model,
+                )
+                self._model = fallback_model
+                data = self._post_json(
+                    self._generate_url(self._model),
+                    headers=headers,
+                    json=payload,
+                )
+            elif (
+                status == 429
+                and not self._fallback_attempted
+                and "lite" not in self._model.lower()
+            ):
+                self._fallback_attempted = True
+                log_event(
+                    _logger,
+                    logging.WARNING,
+                    "gemini_quota_fallback",
+                    old_model=self._model,
+                    new_model=_LITE_FALLBACK_MODEL,
+                )
+                self._model = _LITE_FALLBACK_MODEL
+                data = self._post_json(
+                    self._generate_url(self._model),
+                    headers=headers,
+                    json=payload,
+                )
+            else:
                 raise
-            self._fallback_attempted = True
-            fallback_model = self._discover_fallback_model()
-            if not fallback_model:
-                raise
-            log_event(
-                _logger,
-                logging.WARNING,
-                "gemini_model_fallback",
-                old_model=self._model,
-                new_model=fallback_model,
-            )
-            self._model = fallback_model
-            data = self._post_json(
-                self._generate_url(self._model),
-                headers=headers,
-                json=payload,
-            )
         return _extract_gemini_text(data)
 
     def _generate_url(self, model: str) -> str:
         return f"{self._base_url}/models/{model}:generateContent"
+
+    def _respect_rate_limit(self) -> None:
+        if self._last_request_at is not None and self._request_interval_seconds > 0:
+            elapsed = self._clock_fn() - self._last_request_at
+            remaining = self._request_interval_seconds - elapsed
+            if remaining > 0:
+                self._sleep_fn(remaining)
 
     def _discover_fallback_model(self) -> str | None:
         models_url = f"{self._base_url}/models"
@@ -150,6 +184,8 @@ class GeminiLLMClient(LLMClient):
                 headers=headers,
                 params={"pageSize": 100},
                 max_retries=1,
+                base_delay=1.0,
+                paced=False,
             )
         except Exception:  # noqa: BLE001 - preserve original 404 if discovery fails
             return None
@@ -159,37 +195,54 @@ class GeminiLLMClient(LLMClient):
         return _select_fallback_model(models, self._model)
 
     def _post_json(self, url: str, **kwargs: Any) -> dict[str, Any]:
-        return self._request_json("POST", url, max_retries=4, **kwargs)
+        return self._request_json(
+            "POST",
+            url,
+            max_retries=3,
+            base_delay=5.0,
+            paced=True,
+            **kwargs,
+        )
 
     def _request_json(
         self,
         method: str,
         url: str,
         *,
-        max_retries: int = 4,
+        max_retries: int = 3,
+        base_delay: float = 5.0,
+        paced: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        if self._client is not None:
-            response = request_with_retry(
-                self._client,
-                method,
-                url,
-                max_retries=max_retries,
-                sleep_fn=self._sleep_fn,
-                **kwargs,
-            )
-            return response.json()
+        if paced:
+            self._respect_rate_limit()
+        try:
+            if self._client is not None:
+                response = request_with_retry(
+                    self._client,
+                    method,
+                    url,
+                    max_retries=max_retries,
+                    base_delay=base_delay,
+                    sleep_fn=self._sleep_fn,
+                    **kwargs,
+                )
+                return response.json()
 
-        with httpx.Client(timeout=self._timeout) as client:
-            response = request_with_retry(
-                client,
-                method,
-                url,
-                max_retries=max_retries,
-                sleep_fn=self._sleep_fn,
-                **kwargs,
-            )
-            return response.json()
+            with httpx.Client(timeout=self._timeout) as client:
+                response = request_with_retry(
+                    client,
+                    method,
+                    url,
+                    max_retries=max_retries,
+                    base_delay=base_delay,
+                    sleep_fn=self._sleep_fn,
+                    **kwargs,
+                )
+                return response.json()
+        finally:
+            if paced:
+                self._last_request_at = self._clock_fn()
 
 
 def _extract_gemini_text(data: dict[str, Any]) -> str:
@@ -198,7 +251,14 @@ def _extract_gemini_text(data: dict[str, Any]) -> str:
         raise ValueError(f"Gemini response returned no candidates: {data}")
     content = candidates[0].get("content") or {}
     parts = content.get("parts") or []
-    texts = [part["text"] for part in parts if isinstance(part, dict) and "text" in part]
+    non_thought_texts = [
+        part["text"]
+        for part in parts
+        if isinstance(part, dict) and "text" in part and not part.get("thought")
+    ]
+    texts = non_thought_texts or [
+        part["text"] for part in parts if isinstance(part, dict) and "text" in part
+    ]
     result = "".join(texts).strip()
     if not result:
         raise ValueError(f"Gemini response returned empty text: {data}")

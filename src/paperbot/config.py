@@ -109,6 +109,7 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
         ),
         min_score=float(filter_raw.get("min_score", filter_defaults.min_score)),
         max_per_day=int(filter_raw.get("max_per_day", filter_defaults.max_per_day)),
+        batch_size=int(filter_raw.get("batch_size", filter_defaults.batch_size)),
     )
 
     llm_raw = _as_dict(raw.get("llm"), "llm")
@@ -119,6 +120,12 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
         model=str(llm_raw.get("model", llm_defaults.model)),
         temperature=float(llm_raw.get("temperature", llm_defaults.temperature)),
         base_url=str(base_url_raw) if base_url_raw is not None else None,
+        request_interval_seconds=float(
+            llm_raw.get(
+                "request_interval_seconds",
+                llm_defaults.request_interval_seconds,
+            )
+        ),
     )
 
     notifier_raw = _as_dict(raw.get("notifier"), "notifier")
@@ -166,10 +173,14 @@ def _validate_config(config: AppConfig) -> None:
         )
     if not (0.0 <= config.llm.temperature <= 2.0):
         raise ValueError("llm.temperature must be between 0.0 and 2.0.")
+    if config.llm.request_interval_seconds < 0:
+        raise ValueError("llm.request_interval_seconds must be >= 0.")
     if not (0.0 <= config.filter.min_score <= 10.0):
         raise ValueError("filter.min_score must be between 0 and 10.")
     if config.filter.max_per_day <= 0:
         raise ValueError("filter.max_per_day must be > 0.")
+    if config.filter.batch_size < 1:
+        raise ValueError("filter.batch_size must be >= 1.")
     if config.sources.arxiv.max_results_per_category <= 0:
         raise ValueError("sources.arxiv.max_results_per_category must be > 0.")
     if config.sources.arxiv.request_interval_seconds < 0:

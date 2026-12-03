@@ -23,7 +23,11 @@ def create_llm_client(config: LLMConfig) -> LLMClient:
     """Instantiate the configured LLMClient provider."""
     provider = config.provider.strip().lower()
     if provider == "gemini":
-        return GeminiLLMClient(model=config.model, base_url=config.base_url)
+        return GeminiLLMClient(
+            model=config.model,
+            base_url=config.base_url,
+            request_interval_seconds=config.request_interval_seconds,
+        )
     if provider == "openai":
         return OpenAILLMClient(
             model=config.model,

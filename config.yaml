@@ -17,11 +17,13 @@ filter:
   exclude_keywords: []
   min_score: 7
   max_per_day: 5
+  batch_size: 20
 
 llm:
   provider: gemini
   model: gemini-flash-latest
   temperature: 0.2
+  request_interval_seconds: 13.0
   # base_url: http://localhost:11434/v1  # Example for OpenAI-compatible local models (Ollama / Qwen)
 
 notifier:
