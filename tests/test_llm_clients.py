@@ -40,7 +40,7 @@ def test_gemini_client_complete_payload_and_response() -> None:
     assert len(captured) == 1
     method, url, body, api_key = captured[0]
     assert method == "POST"
-    assert url == "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"
+    assert url == "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent"
     assert api_key == "test-key"
     assert body["contents"] == [{"role": "user", "parts": [{"text": "Avalie este paper"}]}]
     assert body["systemInstruction"] == {"parts": [{"text": "Seja conciso."}]}
@@ -204,3 +204,39 @@ def test_gemini_client_falls_back_to_flash_lite_on_429() -> None:
     assert out == "Lite OK"
     assert urls.count("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent") == 4
     assert urls[-1] == "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent"
+
+
+def test_gemini_client_falls_back_on_503_high_demand() -> None:
+    urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        if "models/gemini-flash-lite-latest:generateContent" in str(request.url):
+            return httpx.Response(
+                503,
+                json={"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}},
+            )
+        if "models/gemini-flash-latest:generateContent" in str(request.url):
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": "Flash OK"}]}}]},
+            )
+        raise AssertionError(f"Unexpected URL: {request.url}")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        llm = GeminiLLMClient(
+            api_key="test-key",
+            model="gemini-flash-lite-latest",
+            client=http_client,
+            sleep_fn=lambda _s: None,
+        )
+        first = llm.complete("Lote 1")
+        second = llm.complete("Lote 2")
+
+    assert first == "Flash OK"
+    assert second == "Flash OK"
+    assert urls.count("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent") == 4
+    assert urls[-2:] == [
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
+    ]

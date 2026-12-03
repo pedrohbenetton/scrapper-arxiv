@@ -16,7 +16,9 @@ from paperbot.llm.base import LLMClient
 from paperbot.logging_utils import get_logger, log_event
 
 _DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+_FLASH_FALLBACK_MODEL = "gemini-flash-latest"
 _LITE_FALLBACK_MODEL = "gemini-flash-lite-latest"
+_MAX_FALLBACKS = 2
 _EXCLUDED_FLASH_TOKENS = (
     "tts",
     "image",
@@ -34,7 +36,7 @@ _logger = get_logger(__name__)
 
 def _candidate_rank(model_id: str) -> tuple[int, tuple[int, int], int, int, str]:
     lower = model_id.lower()
-    if lower == "gemini-flash-latest":
+    if lower == _FLASH_FALLBACK_MODEL:
         return (3, (999, 999), 1, 1, model_id)
     if lower == _LITE_FALLBACK_MODEL:
         return (2, (999, 999), 1, 0, model_id)
@@ -47,7 +49,10 @@ def _candidate_rank(model_id: str) -> tuple[int, tuple[int, int], int, int, str]
     return (1, (major, minor), is_stable, not_lite, model_id)
 
 
-def _select_fallback_model(models: list[dict[str, Any]], current_model: str) -> str | None:
+def _select_fallback_model(
+    models: list[dict[str, Any]],
+    excluded_models: set[str],
+) -> str | None:
     candidates: list[str] = []
     for entry in models:
         if not isinstance(entry, dict):
@@ -60,7 +65,7 @@ def _select_fallback_model(models: list[dict[str, Any]], current_model: str) -> 
         lower = model_id.lower()
         if not lower.startswith("gemini-") or "flash" not in lower:
             continue
-        if model_id == current_model:
+        if model_id in excluded_models:
             continue
         if any(token in lower for token in _EXCLUDED_FLASH_TOKENS):
             continue
@@ -77,7 +82,7 @@ class GeminiLLMClient(LLMClient):
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "gemini-flash-latest",
+        model: str = _LITE_FALLBACK_MODEL,
         *,
         base_url: str | None = None,
         client: httpx.Client | None = None,
@@ -98,7 +103,8 @@ class GeminiLLMClient(LLMClient):
         self._sleep_fn = sleep_fn
         self._clock_fn = clock_fn
         self._last_request_at: float | None = None
-        self._fallback_attempted = False
+        self._tried_models: set[str] = {model}
+        self._fallback_count = 0
 
     def complete(
         self,
@@ -118,51 +124,47 @@ class GeminiLLMClient(LLMClient):
         if system:
             payload["systemInstruction"] = {"parts": [{"text": system}]}
 
-        url = self._generate_url(self._model)
-        try:
-            data = self._post_json(url, headers=headers, json=payload)
-        except httpx.HTTPStatusError as exc:
-            status = exc.response.status_code
-            if status == 404 and not self._fallback_attempted:
-                self._fallback_attempted = True
-                fallback_model = self._discover_fallback_model()
+        while True:
+            try:
+                data = self._post_json(
+                    self._generate_url(self._model),
+                    headers=headers,
+                    json=payload,
+                )
+                return _extract_gemini_text(data)
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if self._fallback_count >= _MAX_FALLBACKS or status not in {404, 429, 503}:
+                    raise
+                fallback_model = self._choose_fallback_model(status)
                 if not fallback_model:
                     raise
+                self._fallback_count += 1
+                self._tried_models.add(fallback_model)
+                event_name = (
+                    "gemini_model_fallback" if status == 404 else "gemini_availability_fallback"
+                )
                 log_event(
                     _logger,
                     logging.WARNING,
-                    "gemini_model_fallback",
+                    event_name,
+                    status=status,
                     old_model=self._model,
                     new_model=fallback_model,
                 )
                 self._model = fallback_model
-                data = self._post_json(
-                    self._generate_url(self._model),
-                    headers=headers,
-                    json=payload,
-                )
-            elif (
-                status == 429
-                and not self._fallback_attempted
-                and "lite" not in self._model.lower()
-            ):
-                self._fallback_attempted = True
-                log_event(
-                    _logger,
-                    logging.WARNING,
-                    "gemini_quota_fallback",
-                    old_model=self._model,
-                    new_model=_LITE_FALLBACK_MODEL,
-                )
-                self._model = _LITE_FALLBACK_MODEL
-                data = self._post_json(
-                    self._generate_url(self._model),
-                    headers=headers,
-                    json=payload,
-                )
-            else:
-                raise
-        return _extract_gemini_text(data)
+
+    def _choose_fallback_model(self, status: int) -> str | None:
+        if status == 404:
+            return self._discover_fallback_model()
+        counterpart = (
+            _LITE_FALLBACK_MODEL
+            if "lite" not in self._model.lower()
+            else _FLASH_FALLBACK_MODEL
+        )
+        if counterpart not in self._tried_models:
+            return counterpart
+        return self._discover_fallback_model()
 
     def _generate_url(self, model: str) -> str:
         return f"{self._base_url}/models/{model}:generateContent"
@@ -187,12 +189,12 @@ class GeminiLLMClient(LLMClient):
                 base_delay=1.0,
                 paced=False,
             )
-        except Exception:  # noqa: BLE001 - preserve original 404 if discovery fails
+        except Exception:  # noqa: BLE001 - preserve original HTTP error if discovery fails
             return None
         models = data.get("models")
         if not isinstance(models, list):
             return None
-        return _select_fallback_model(models, self._model)
+        return _select_fallback_model(models, self._tried_models)
 
     def _post_json(self, url: str, **kwargs: Any) -> dict[str, Any]:
         return self._request_json(
